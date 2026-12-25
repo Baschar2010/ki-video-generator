@@ -25,14 +25,26 @@
 - GitHub: https://github.com/Baschar2010/ki-video-generator (public, master)
 - Debug-APK gebaut: `app/build/outputs/apk/debug/app-debug.apk` (~45 MB)
 
+## Getestet (Emulator, Android 35)
+
+- ✅ App installiert & gestartet (Debug-APK, signierte Release-APK ebenfalls gebaut)
+- ✅ Home/Create/Progress/Library/Settings rendern korrekt
+- ✅ Projekt anlegen → Pipeline läuft: SCRIPT (heuristischer Fallback) DONE,
+  SCENE_GEN FAILED mit ehrlicher Meldung „Kein Provider" — korrekt
+- ✅ Provider anlegen/bearbeiten/löschen, Fähigkeiten-Persistenz
+- ✅ **Echter ComfyUI-Connect**: ComfyUI (CPU, Port 8188) auf dem Host,
+  Emulator via 10.0.2.2 → „Verbunden (ComfyUI Python/3.12 aiohttp/3.14.5)"
+- 🐛 Bug gefunden+gefixt: cleartext HTTP war durch targetSdk 35 blockiert →
+  `usesCleartextTraffic="true"` im Manifest (begründet: lokale KI-Server sind HTTP)
+
 ## Offene Punkte / bekannte Grenzen
 
 1. **UI ist funktional, aber nicht final** — wartet auf Referenzbilder des
    Users; danach Theme/Layouts/Strings anpassen.
-2. **Kein echtes Backend getestet** — ComfyUiProvider ist gegen die Server-API
-   implementiert, aber noch nicht gegen einen laufenden ComfyUI-Server mit
-   Video-Workflows verifiziert. Workflow-Templates (`workflowTemplates` im
-   Provider-Profil) müssen vom User eingepflegt werden.
+2. **Generierung gegen echten Server noch nicht getestet** — ComfyUiProvider
+   ist gegen die Server-API implementiert und die Verbindung getestet, aber
+   ein kompletter Job-Lauf braucht Workflow-Templates + Modelle auf dem Server
+   (auf diesem PC nicht vorhanden).
 3. **SFX werden generiert-angefordert, aber nicht gemischt** — `stageAudio`
    speichert nur `musicPath`; `sfxPrompts` aus dem Skript werden nicht einzeln
    verarbeitet. Erweitern: SFX-Dateien laden + in `buildAudio` als

@@ -5,6 +5,18 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val localProps = rootProject.file("local.properties")
+    .takeIf { it.exists() }
+    ?.readLines()
+    ?.mapNotNull { line ->
+        val idx = line.indexOf('=')
+        if (idx > 0 && !line.startsWith("#")) {
+            line.substring(0, idx).trim() to line.substring(idx + 1).trim()
+        } else null
+    }
+    ?.toMap()
+    ?: emptyMap()
+
 android {
     namespace = "de.ki.videogenerator"
     compileSdk = 35
@@ -17,10 +29,22 @@ android {
         versionName = "0.1.0"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = localProps["storeFile"]?.let { rootProject.file(it) }
+            storePassword = localProps["storePassword"]
+            keyAlias = localProps["keyAlias"]
+            keyPassword = localProps["keyPassword"]
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = if (localProps["storeFile"] != null) {
+                signingConfigs.getByName("release")
+            } else null
         }
     }
     compileOptions {
