@@ -61,12 +61,6 @@ fun AppNav() {
         composable("create") {
             CreateScreen(
                 onBack = { nav.popBackStack() },
-                onCreated = { id ->
-                    currentProjectId = id
-                    nav.navigate("progress/$id") {
-                        popUpTo("home")
-                    }
-                },
                 onCreateProject = { prompt, dur, aspect, style, quality, lang, chars, narr, mus, sfx, lip, refs ->
                     vm.createProject(prompt, dur, aspect, style, quality, lang, chars, narr, mus, sfx, lip, refs) { id ->
                         currentProjectId = id

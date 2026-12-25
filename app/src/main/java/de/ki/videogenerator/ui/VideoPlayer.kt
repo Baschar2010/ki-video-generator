@@ -48,6 +48,9 @@ fun VideoPlayerDialog(project: GenerationProject, onDismiss: () -> Unit) {
                         playWhenReady = true
                     }
                 }
+                androidx.compose.runtime.DisposableEffect(player) {
+                    onDispose { player.release() }
+                }
                 AndroidView(
                     factory = { ctx ->
                         PlayerView(ctx).apply {

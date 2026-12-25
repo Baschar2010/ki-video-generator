@@ -56,7 +56,6 @@ import java.io.File
 @Composable
 fun CreateScreen(
     onBack: () -> Unit,
-    onCreated: (String) -> Unit,
     onCreateProject: (
         prompt: String, durationSec: Int, aspect: AspectRatio, style: VisualStyle,
         quality: VideoQuality, language: String, characters: List<CharacterVoice>,
