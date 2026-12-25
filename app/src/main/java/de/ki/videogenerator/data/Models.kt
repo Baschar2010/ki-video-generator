@@ -182,6 +182,7 @@ data class GenerationProject(
     val scenes: List<SceneState> = emptyList(),
     val stages: Map<PipelineStage, StageState> = PipelineStage.entries.associateWith { StageState(it) },
     val musicPath: String? = null,
+    val sfxPaths: List<String> = emptyList(),
     val outputPath: String? = null,
     val error: String? = null,
     /** Absolute paths of reference images copied into app storage. */

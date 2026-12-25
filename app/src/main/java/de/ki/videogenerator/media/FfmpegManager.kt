@@ -44,6 +44,7 @@ class FfmpegManager(private val context: Context) {
         clips: List<File>,
         sceneAudio: List<File?>,
         music: File?,
+        sfxTracks: List<File> = emptyList(),
         output: File,
     ): File? {
         val work = File(context.cacheDir, "assemble_${System.currentTimeMillis()}")
@@ -72,14 +73,33 @@ class FfmpegManager(private val context: Context) {
             // 2) full-length audio bed
             val audioOut = File(work, "mixed.wav")
             val hasAudio = buildAudio(sceneAudio, music, durationsMs, audioOut)
-            if (!hasAudio) {
+            if (!hasAudio && sfxTracks.isEmpty()) {
                 videoOnly.copyTo(output, overwrite = true)
                 return output
             }
 
+            // 2b) mix SFX bed under the main audio
+            var finalAudio = audioOut
+            if (sfxTracks.isNotEmpty()) {
+                val sfxBed = File(work, "sfx_bed.wav")
+                if (buildSfxBed(sfxTracks, durationsMs.sum(), sfxBed)) {
+                    val mixed2 = File(work, "final_audio.wav")
+                    val (cs, _) = if (hasAudio) {
+                        run(listOf(
+                            "-i", audioOut.absolutePath, "-i", sfxBed.absolutePath,
+                            "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:normalize=0[aout]",
+                            "-map", "[aout]", mixed2.absolutePath
+                        ))
+                    } else {
+                        run(listOf("-y", "-i", sfxBed.absolutePath, mixed2.absolutePath))
+                    }
+                    if (cs == 0) finalAudio = mixed2 else finalAudio = sfxBed
+                }
+            }
+
             // 3) mux
             val (c2, _) = run(listOf(
-                "-y", "-i", videoOnly.absolutePath, "-i", audioOut.absolutePath,
+                "-y", "-i", videoOnly.absolutePath, "-i", finalAudio.absolutePath,
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
                 "-shortest", output.absolutePath
             ))
@@ -98,6 +118,24 @@ class FfmpegManager(private val context: Context) {
      * track if present, otherwise a slice of the music bed (looped), otherwise
      * silence. Segments are normalized to WAV and concatenated natively.
      */
+    /**
+     * Loops each SFX file to the full duration, attenuates it and amixes all
+     * of them into one bed.
+     */
+    private suspend fun buildSfxBed(sfx: List<File>, totalMs: Long, out: File): Boolean {
+        val totalSec = totalMs / 1000.0
+        val args = mutableListOf<String>()
+        sfx.forEach { args += listOf("-stream_loop", "-1", "-i", it.absolutePath) }
+        val filter = buildString {
+            sfx.forEachIndexed { i, _ -> append("[$i:a]atrim=0:$totalSec,asetpts=PTS-STARTPTS,volume=0.3[s$i];") }
+            append(sfx.indices.joinToString("") { "[s$it]" })
+            append("amix=inputs=${sfx.size}:duration=longest:normalize=0[aout]")
+        }
+        args += listOf("-filter_complex", filter, "-map", "[aout]", "-t", "$totalSec", out.absolutePath)
+        val (code, _) = run(args)
+        return code == 0 && out.exists() && out.length() > 100
+    }
+
     private suspend fun buildAudio(
         sceneAudio: List<File?>,
         music: File?,

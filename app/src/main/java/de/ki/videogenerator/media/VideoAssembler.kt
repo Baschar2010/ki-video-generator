@@ -20,12 +20,13 @@ class VideoAssembler(private val context: Context) {
         clips: List<File>,
         audioTracks: List<File?>,
         musicTrack: File?,
+        sfxTracks: List<File> = emptyList(),
         output: File,
         onProgress: (Float) -> Unit = {},
     ): File {
         onProgress(0.1f)
         val result = withContext(Dispatchers.IO) {
-            ffmpeg.assembleVideo(clips, audioTracks, musicTrack, output)
+            ffmpeg.assembleVideo(clips, audioTracks, musicTrack, sfxTracks, output)
         }
         onProgress(1f)
         return result ?: throw IllegalStateException("Video-Assembly fehlgeschlagen (ffmpeg)")

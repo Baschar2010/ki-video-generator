@@ -202,9 +202,19 @@ Regeln: durationSec zwischen 3 und 15. Summiere durationSec aller Szenen so nah 
         val n = chunks.size
         val baseDur = spec.targetDurationSec.toDouble() / n
 
-        val scenes = chunks.mapIndexed { i, chunk ->
+        val scenes = mutableListOf(
             SceneSpec(
-                index = i,
+                index = 0,
+                visualPrompt = chunks.first().joinToString(" ") + ", " + spec.style.promptHint,
+                durationSec = baseDur.coerceIn(3.0, 15.0),
+                dialogue = if (spec.narratorEnabled) {
+                    listOf(DialogueLine("Erzähler", spec.prompt.take(220), "erzählend"))
+                } else emptyList(),
+            )
+        )
+        scenes += chunks.drop(1).mapIndexed { i, chunk ->
+            SceneSpec(
+                index = i + 1,
                 visualPrompt = chunk.joinToString(" ") + ", " + spec.style.promptHint,
                 durationSec = baseDur.coerceIn(3.0, 15.0),
             )
@@ -438,8 +448,31 @@ Regeln: durationSec zwischen 3 und 15. Summiere durationSec aller Szenen so nah 
         if (musicFile.exists() && musicFile.length() > 100) {
             projects.save(projects.load(id)!!.copy(musicPath = musicFile.absolutePath))
         }
+
+        // SFX: one file per prompt from the script, mixed as a low bed.
+        val sfxPrompts = script?.sfxPrompts?.filter { it.isNotBlank() } ?: emptyList()
+        val sfxFiles = mutableListOf<String>()
+        if (project.spec.generateSfx && sfxPrompts.isNotEmpty()) {
+            sfxPrompts.forEachIndexed { i, prompt ->
+                ensureRunning(id)
+                val sfxFile = File(dir, "sfx_$i.wav")
+                if (!sfxFile.exists() || sfxFile.length() < 100) {
+                    val cap = if (provider.profile.enabledCapabilities.contains(Capability.SFX)) Capability.SFX else Capability.MUSIC
+                    val handle = provider.submitAudio(AudioJobRequest(prompt, cap, durationSec = 10.0))
+                    val update = awaitJob(provider, handle, timeoutMs = 10 * 60_000)
+                    if (update.state == JobState.SUCCEEDED) {
+                        update.outputUrls.firstOrNull()?.let { provider.download(it, sfxFile) }
+                    }
+                }
+                if (sfxFile.exists() && sfxFile.length() > 100) sfxFiles.add(sfxFile.absolutePath)
+                setStage(id, PipelineStage.AUDIO, StageStatus.RUNNING,
+                    progress = 0.8f + 0.2f * (i + 1) / sfxPrompts.size,
+                    detail = "Soundeffekt ${i + 1}/${sfxPrompts.size}")
+            }
+            projects.save(projects.load(id)!!.copy(sfxPaths = sfxFiles))
+        }
         setStage(id, PipelineStage.AUDIO, StageStatus.DONE, progress = 1f,
-            detail = "Musik generiert (${provider.profile.name}); SFX: ${if (project.spec.generateSfx) "angefordert" else "aus"}")
+            detail = "Audio via ${provider.profile.name} (${sfxFiles.size} SFX)")
     }
 
     // ----- ASSEMBLY -----
@@ -464,11 +497,13 @@ Regeln: durationSec zwischen 3 und 15. Summiere durationSec aller Szenen so nah 
             scene.audioPath?.let { File(it).takeIf { f -> f.exists() } }
         }
         val music = project.musicPath?.let { File(it).takeIf { f -> f.exists() } }
+        val sfx = project.sfxPaths.mapNotNull { File(it).takeIf { f -> f.exists() } }
 
         assembler.assemble(
             clips = clips,
             audioTracks = audioTracks,
             musicTrack = music,
+            sfxTracks = sfx,
             output = outFile,
             onProgress = { p ->
                 setStage(id, PipelineStage.ASSEMBLY, StageStatus.RUNNING, progress = p, detail = "Render ${"%.0f".format(p * 100)}%")
