@@ -114,14 +114,8 @@ class PipelineOrchestrator(
 
     private suspend fun stageScript(project: GenerationProject) {
         val id = project.id
-        setStage(id, PipelineStage.SCRIPT, StageStatus.RUNNING, detail = "Analysiere Prompt…")
-
-        val llm = providers.providerFor(Capability.LLM)
-        val script = if (llm != null) {
-            generateScriptWithLlm(project, llm)
-        } else null
-
-        val finalScript = script ?: heuristicScript(project)
+        setStage(id, PipelineStage.SCRIPT, StageStatus.RUNNING, detail = "Erstelle Szenenplan lokal…")
+        val finalScript = heuristicScript(project)
         val p = projects.load(id) ?: return
         projects.save(p.copy(script = finalScript))
         // materialize scenes
@@ -129,7 +123,7 @@ class PipelineOrchestrator(
         projects.save(projects.load(id)!!.copy(scenes = sceneStates))
         setStage(
             id, PipelineStage.SCRIPT, StageStatus.DONE,
-            detail = if (script != null) "Skript via ${llm?.profile?.name}" else "Skript heuristisch erstellt (kein LLM-Provider)",
+            detail = "Szenenplan lokal aus deinem Prompt erstellt",
         )
     }
 
@@ -235,31 +229,16 @@ Regeln: durationSec zwischen 3 und 15. Summiere durationSec aller Szenen so nah 
     // ----- SCENE_GEN -----
 
     private suspend fun stageSceneGen(project: GenerationProject) {
-        val id = project.id
-        setStage(id, PipelineStage.SCENE_GEN, StageStatus.RUNNING, detail = "Suche Video-Provider…")
-
-        val provider = providers.providerFor(Capability.VIDEO_T2V)
-            ?: providers.providerFor(Capability.VIDEO_I2V)
-        if (provider == null) {
-            setStage(id, PipelineStage.SCENE_GEN, StageStatus.FAILED, error = "Kein Provider mit Video-Fähigkeit konfiguriert")
-            throw IllegalStateException("Kein Video-Provider")
+        if (!project.spec.offlineMode) {
+            stageSceneGenProvider(project)
+            return
         }
-
-        val script = project.script ?: throw IllegalStateException("Kein Skript vorhanden")
+        val id = project.id
+        setStage(id, PipelineStage.SCENE_GEN, StageStatus.RUNNING, detail = "Rendere Szenen lokal auf dem Gerät…")
         val spec = project.spec
         val dir = stageDir(project, PipelineStage.SCENE_GEN)
-        val useI2v = project.referenceImagePaths.isNotEmpty() &&
-            provider.profile.enabledCapabilities.contains(Capability.VIDEO_I2V)
-
-        var uploadedRef: String? = null
-        if (useI2v) {
-            val refFile = File(project.referenceImagePaths.first())
-            if (refFile.exists()) {
-                setStage(id, PipelineStage.SCENE_GEN, StageStatus.RUNNING, detail = "Lade Referenzbild hoch…")
-                uploadedRef = provider.uploadFile(refFile, "image/jpeg")
-            }
-        }
-
+        val renderer: de.ki.videogenerator.media.LocalSceneRenderer =
+            de.ki.videogenerator.media.OfflineSceneRenderer(context)
         val scenes = project.scenes
         scenes.forEachIndexed { si, scene ->
             ensureRunning(id)
@@ -271,33 +250,18 @@ Regeln: durationSec zwischen 3 und 15. Summiere durationSec aller Szenen so nah 
 
             setStage(id, PipelineStage.SCENE_GEN, StageStatus.RUNNING,
                 progress = si.toFloat() / scenes.size,
-                detail = "Szene ${si + 1}/${scenes.size}: ${scene.spec.title.ifBlank { "Szene ${si + 1}" }}")
+                detail = "Rendere Szene ${si + 1}/${scenes.size}: ${scene.spec.title.ifBlank { "Szene ${si + 1}" }}")
 
             try {
-                val fullPrompt = buildString {
-                    append(scene.spec.visualPrompt)
-                    append(", ").append(spec.style.promptHint)
-                    if (spec.style == de.ki.videogenerator.data.VisualStyle.CUSTOM && project.referenceImagePaths.isNotEmpty()) {
-                        append(" ").append(de.ki.videogenerator.data.VisualStyle.CUSTOM.promptHint)
-                    }
-                }
-                val handle = provider.submitVideo(
-                    VideoJobRequest(
-                        prompt = fullPrompt,
-                        width = spec.aspectRatio.w,
-                        height = spec.aspectRatio.h,
-                        durationSec = scene.spec.durationSec.coerceAtMost(10.0),
-                        fps = 24,
-                        referenceImageName = if (useI2v) uploadedRef else null,
-                    )
+                renderer.render(
+                    scene = scene.spec,
+                    sceneNumber = scene.spec.index + 1,
+                    style = spec.style,
+                    width = spec.aspectRatio.w,
+                    height = spec.aspectRatio.h,
+                    output = outFile,
+                    workDir = dir,
                 )
-                val update = awaitJob(provider, handle, timeoutMs = 60 * 60_000)
-                if (update.state != JobState.SUCCEEDED) {
-                    throw RuntimeException(update.error ?: "Video-Job fehlgeschlagen (${update.state})")
-                }
-                val url = update.outputUrls.firstOrNull()
-                    ?: throw RuntimeException("Job erfolgreich, aber keine Datei zurückgegeben")
-                provider.download(url, outFile)
                 updateScene(id, si) { it.copy(videoPath = outFile.absolutePath, status = StageStatus.DONE) }
             } catch (e: Exception) {
                 updateScene(id, si) { it.copy(status = StageStatus.FAILED, error = e.message) }
@@ -305,42 +269,88 @@ Regeln: durationSec zwischen 3 und 15. Summiere durationSec aller Szenen so nah 
             }
         }
         setStage(id, PipelineStage.SCENE_GEN, StageStatus.DONE, progress = 1f,
-            detail = "${scenes.size} Szenen generiert (${provider.profile.name})")
+            detail = "${scenes.size} animierte Offline-Storyboard-Szenen erstellt")
+    }
+
+    /** Preserved provider-based implementation for future explicit server mode. */
+    private suspend fun stageSceneGenProvider(project: GenerationProject) {
+        val id = project.id
+        setStage(id, PipelineStage.SCENE_GEN, StageStatus.RUNNING, detail = "Suche Video-Provider…")
+        val provider = providers.providerFor(Capability.VIDEO_T2V)
+            ?: providers.providerFor(Capability.VIDEO_I2V)
+        if (provider == null) {
+            setStage(id, PipelineStage.SCENE_GEN, StageStatus.FAILED, error = "Kein Provider mit Video-Fähigkeit konfiguriert")
+            throw IllegalStateException("Kein Video-Provider")
+        }
+        val spec = project.spec
+        val dir = stageDir(project, PipelineStage.SCENE_GEN)
+        val useI2v = project.referenceImagePaths.isNotEmpty() &&
+            provider.profile.enabledCapabilities.contains(Capability.VIDEO_I2V)
+        var uploadedRef: String? = null
+        if (useI2v) {
+            val refFile = File(project.referenceImagePaths.first())
+            if (refFile.exists()) {
+                uploadedRef = provider.uploadFile(refFile, "image/jpeg")
+            }
+        }
+        project.scenes.forEachIndexed { si, scene ->
+            ensureRunning(id)
+            val outFile = File(dir, "scene_${scene.spec.index}.mp4")
+            if (outFile.exists() && outFile.length() > 10_000) {
+                updateScene(id, si) { it.copy(videoPath = outFile.absolutePath, status = StageStatus.DONE) }
+                return@forEachIndexed
+            }
+            val handle = provider.submitVideo(
+                VideoJobRequest(
+                    prompt = scene.spec.visualPrompt + ", " + spec.style.promptHint,
+                    width = spec.aspectRatio.w,
+                    height = spec.aspectRatio.h,
+                    durationSec = scene.spec.durationSec.coerceAtMost(10.0),
+                    fps = 24,
+                    referenceImageName = if (useI2v) uploadedRef else null,
+                )
+            )
+            val update = awaitJob(provider, handle, timeoutMs = 60 * 60_000)
+            if (update.state != JobState.SUCCEEDED) throw RuntimeException(update.error ?: "Video-Job fehlgeschlagen")
+            val url = update.outputUrls.firstOrNull() ?: throw RuntimeException("Keine Video-Datei zurückgegeben")
+            provider.download(url, outFile)
+            updateScene(id, si) { it.copy(videoPath = outFile.absolutePath, status = StageStatus.DONE) }
+        }
+        setStage(id, PipelineStage.SCENE_GEN, StageStatus.DONE, progress = 1f,
+            detail = "${project.scenes.size} Szenen via ${provider.profile.name}")
     }
 
     // ----- TTS -----
 
     private suspend fun stageTts(project: GenerationProject) {
+        if (project.spec.offlineMode) {
+            setStage(project.id, PipelineStage.TTS, StageStatus.SKIPPED,
+                detail = "Offline-Modus: keine Sprachsynthese; keine externen Dienste werden aufgerufen")
+            return
+        }
         val id = project.id
-        setStage(id, PipelineStage.TTS, StageStatus.RUNNING, detail = "Suche TTS-Provider…")
-
         val provider = providers.providerFor(Capability.TTS)
-        val scenes = project.scenes
-        val lines = scenes.flatMapIndexed { si, s ->
+        val lines = project.scenes.flatMapIndexed { si, s ->
             s.spec.dialogue.mapIndexed { li, d -> Triple(si, li, d) }
         }
-
         if (provider == null || lines.isEmpty()) {
             setStage(id, PipelineStage.TTS, StageStatus.SKIPPED,
                 detail = if (provider == null) "Kein TTS-Provider konfiguriert" else "Keine Dialoge im Skript")
             return
         }
-
         val dir = stageDir(project, PipelineStage.TTS)
         var done = 0
         for ((si, li, line) in lines) {
             ensureRunning(id)
             val out = File(dir, "scene_${si}_line_${li}.wav")
             if (!out.exists() || out.length() < 100) {
-                val handle = provider.submitTts(
-                    TtsJobRequest(
-                        text = line.text,
-                        voiceId = project.spec.characters.firstOrNull { it.name.equals(line.speaker, true) }?.voiceId ?: "",
-                        emotion = line.emotion,
-                        language = project.spec.language,
-                        characterName = line.speaker,
-                    )
-                )
+                val handle = provider.submitTts(TtsJobRequest(
+                    text = line.text,
+                    voiceId = project.spec.characters.firstOrNull { it.name.equals(line.speaker, true) }?.voiceId ?: "",
+                    emotion = line.emotion,
+                    language = project.spec.language,
+                    characterName = line.speaker,
+                ))
                 val update = awaitJob(provider, handle, timeoutMs = 10 * 60_000)
                 if (update.state != JobState.SUCCEEDED) throw RuntimeException("TTS fehlgeschlagen: ${update.error}")
                 val url = update.outputUrls.firstOrNull() ?: throw RuntimeException("TTS ohne Audio-Ausgabe")
@@ -348,18 +358,13 @@ Regeln: durationSec zwischen 3 und 15. Summiere durationSec aller Szenen so nah 
             }
             done++
             setStage(id, PipelineStage.TTS, StageStatus.RUNNING,
-                progress = done.toFloat() / lines.size,
-                detail = "Dialogzeile $done/${lines.size}")
+                progress = done.toFloat() / lines.size, detail = "Dialogzeile $done/${lines.size}")
         }
-
-        // Concatenate per-scene dialogue into one track per scene (WAV-native).
-        for ((si, scene) in scenes.withIndex()) {
+        project.scenes.forEachIndexed { si, _ ->
             val files = lines.filter { it.first == si }.map { File(dir, "scene_${it.first}_line_${it.second}.wav") }
             if (files.isNotEmpty() && files.all { it.exists() }) {
                 val mixed = File(dir, "scene_${si}_dialogue.wav")
-                if (!mixed.exists() || mixed.length() < 100) {
-                    WavConcatenator.concat(files, mixed)
-                }
+                if (!mixed.exists() || mixed.length() < 100) WavConcatenator.concat(files, mixed)
                 updateScene(id, si) { it.copy(audioPath = mixed.absolutePath) }
             }
         }
@@ -370,10 +375,14 @@ Regeln: durationSec zwischen 3 und 15. Summiere durationSec aller Szenen so nah 
     // ----- LIP_SYNC -----
 
     private suspend fun stageLipSync(project: GenerationProject) {
+        if (project.spec.offlineMode) {
+            setStage(project.id, PipelineStage.LIP_SYNC, StageStatus.SKIPPED,
+                detail = "Offline-Storyboard ohne Sprachspur: Lippensynchronisation nicht verfügbar")
+            return
+        }
         val id = project.id
         val provider = providers.providerFor(Capability.LIP_SYNC)
         val candidates = project.scenes.filter { it.audioPath != null && it.videoPath != null }
-
         if (provider == null || !project.spec.lipsyncEnabled || candidates.isEmpty()) {
             setStage(id, PipelineStage.LIP_SYNC, StageStatus.SKIPPED,
                 detail = when {
@@ -383,33 +392,21 @@ Regeln: durationSec zwischen 3 und 15. Summiere durationSec aller Szenen so nah 
                 })
             return
         }
-
         setStage(id, PipelineStage.LIP_SYNC, StageStatus.RUNNING, detail = "Lippensynchronisiere…")
         val dir = stageDir(project, PipelineStage.LIP_SYNC)
         project.scenes.forEachIndexed { si, scene ->
-            if (scene.audioPath == null || scene.videoPath == null) return@forEachIndexed
+            val audio = scene.audioPath ?: return@forEachIndexed
+            val video = scene.videoPath ?: return@forEachIndexed
             ensureRunning(id)
             val out = File(dir, "scene_${scene.spec.index}_sync.mp4")
             if (!out.exists() || out.length() < 10_000) {
-                val handle = provider.submitLipSync(
-                    LipSyncJobRequest(
-                        videoFile = File(scene.videoPath!!),
-                        audioFile = File(scene.audioPath!!),
-                    )
-                )
+                val handle = provider.submitLipSync(LipSyncJobRequest(File(video), File(audio)))
                 val update = awaitJob(provider, handle, timeoutMs = 30 * 60_000)
-                if (update.state != JobState.SUCCEEDED) {
-                    setStage(id, PipelineStage.LIP_SYNC, StageStatus.FAILED,
-                        error = "Szene ${scene.spec.index}: ${update.error}")
-                    return
-                }
+                if (update.state != JobState.SUCCEEDED) throw RuntimeException("LipSync fehlgeschlagen: ${update.error}")
                 val url = update.outputUrls.firstOrNull() ?: throw RuntimeException("LipSync ohne Ausgabe")
                 provider.download(url, out)
             }
             updateScene(id, si) { it.copy(lipsyncedPath = out.absolutePath) }
-            setStage(id, PipelineStage.LIP_SYNC, StageStatus.RUNNING,
-                progress = (si + 1).toFloat() / project.scenes.size,
-                detail = "Szene ${si + 1}/${project.scenes.size}")
         }
         setStage(id, PipelineStage.LIP_SYNC, StageStatus.DONE, progress = 1f,
             detail = "${candidates.size} Szenen synchronisiert (${provider.profile.name})")
@@ -418,6 +415,11 @@ Regeln: durationSec zwischen 3 und 15. Summiere durationSec aller Szenen so nah 
     // ----- AUDIO -----
 
     private suspend fun stageAudio(project: GenerationProject) {
+        if (project.spec.offlineMode) {
+            setStage(project.id, PipelineStage.AUDIO, StageStatus.SKIPPED,
+                detail = "Offline-Modus: keine Musik oder Effekte; keine externen Dienste werden aufgerufen")
+            return
+        }
         val id = project.id
         if (!project.spec.generateMusic && !project.spec.generateSfx) {
             setStage(id, PipelineStage.AUDIO, StageStatus.SKIPPED, detail = "Musik/SFX deaktiviert")
@@ -428,29 +430,23 @@ Regeln: durationSec zwischen 3 und 15. Summiere durationSec aller Szenen so nah 
             setStage(id, PipelineStage.AUDIO, StageStatus.SKIPPED, detail = "Kein Audio-Provider konfiguriert")
             return
         }
-
-        setStage(id, PipelineStage.AUDIO, StageStatus.RUNNING, detail = "Generiere Musik…")
         val dir = stageDir(project, PipelineStage.AUDIO)
-        val script = project.script
-        val musicPrompt = script?.musicPrompt?.ifBlank { null }
+        val musicPrompt = project.script?.musicPrompt?.ifBlank { null }
             ?: "cinematic instrumental, ${project.spec.style.label.lowercase()}"
-
         val musicFile = File(dir, "music.wav")
         if (project.spec.generateMusic && (!musicFile.exists() || musicFile.length() < 100)) {
             val cap = if (provider.profile.enabledCapabilities.contains(Capability.MUSIC)) Capability.MUSIC else Capability.SFX
-            val handle = provider.submitAudio(AudioJobRequest(musicPrompt, cap, durationSec = project.spec.targetDurationSec.toDouble().coerceAtMost(120.0)))
+            val handle = provider.submitAudio(AudioJobRequest(musicPrompt, cap,
+                durationSec = project.spec.targetDurationSec.toDouble().coerceAtMost(120.0)))
             val update = awaitJob(provider, handle, timeoutMs = 20 * 60_000)
             if (update.state == JobState.SUCCEEDED) {
-                val url = update.outputUrls.firstOrNull()
-                if (url != null) provider.download(url, musicFile)
+                update.outputUrls.firstOrNull()?.let { provider.download(it, musicFile) }
             }
         }
         if (musicFile.exists() && musicFile.length() > 100) {
             projects.save(projects.load(id)!!.copy(musicPath = musicFile.absolutePath))
         }
-
-        // SFX: one file per prompt from the script, mixed as a low bed.
-        val sfxPrompts = script?.sfxPrompts?.filter { it.isNotBlank() } ?: emptyList()
+        val sfxPrompts = project.script?.sfxPrompts?.filter { it.isNotBlank() } ?: emptyList()
         val sfxFiles = mutableListOf<String>()
         if (project.spec.generateSfx && sfxPrompts.isNotEmpty()) {
             sfxPrompts.forEachIndexed { i, prompt ->
@@ -465,9 +461,6 @@ Regeln: durationSec zwischen 3 und 15. Summiere durationSec aller Szenen so nah 
                     }
                 }
                 if (sfxFile.exists() && sfxFile.length() > 100) sfxFiles.add(sfxFile.absolutePath)
-                setStage(id, PipelineStage.AUDIO, StageStatus.RUNNING,
-                    progress = 0.8f + 0.2f * (i + 1) / sfxPrompts.size,
-                    detail = "Soundeffekt ${i + 1}/${sfxPrompts.size}")
             }
             projects.save(projects.load(id)!!.copy(sfxPaths = sfxFiles))
         }

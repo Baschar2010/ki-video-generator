@@ -4,6 +4,12 @@ Dieses Dokument listet die empfohlenen Open-Source-Modelle pro Pipeline-Stufe,
 deren Lizenzbedingungen und Hardware-Anforderungen. Alle Modelle laufen auf dem
 **eigenen Server**, nicht auf dem Android-Gerät.
 
+**Aktueller Offline-Modus:** Die Standardpipeline verwendet keine dieser
+KI-Modelle und keine Serververbindung. Sie rendert lokale Text-/Storyboard-Szenen
+mit FFmpeg. Die Tabelle beschreibt nur die erhaltene, optionale
+Provider-Architektur für eine zukünftige kostenlose eigene Servereinrichtung;
+die Offline-Ausgabe führt diese Modelle nicht aus.
+
 ## 1. Text-zu-Video / Bild-zu-Video
 
 | Modell | Typ | VRAM | Lizenz | Qualität |

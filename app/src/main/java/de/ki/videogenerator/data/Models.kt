@@ -77,6 +77,8 @@ data class CharacterVoice(
 data class ProjectSpec(
     val prompt: String,
     val targetDurationSec: Int = 30,
+    /** Default: generate only with the device-local renderer and never call a provider. */
+    val offlineMode: Boolean = true,
     val aspectRatio: AspectRatio = AspectRatio.LANDSCAPE_16_9,
     val style: VisualStyle = VisualStyle.CINEMATIC,
     val quality: VideoQuality = VideoQuality.AUTO,

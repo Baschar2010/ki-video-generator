@@ -123,6 +123,15 @@ fun CreateScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Kostenlos & offline: Erstellt ein animiertes Storyboard-Video (MP4) direkt auf diesem Gerät. Es enthält bewegte Szenenkarten mit deinem Text, aber keine KI-generierten Filmaufnahmen oder Stimmen. Es werden keine KI-Dienste oder Abos verwendet. Verwendet werden Prompt, Videolänge, Format und Stil; Referenzbilder, Figuren, Sprache, Qualität, Musik, Effekte und Lippensynchronisation werden im Offline-Modus nicht angewendet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+
             // Duration
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
@@ -182,7 +191,7 @@ fun CreateScreen(
             // Reference images
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Referenzbilder (Stil)", style = MaterialTheme.typography.titleSmall)
+                    Text("Referenzbilder (Stil) — in der Offline-Ausgabe noch nicht verwendet", style = MaterialTheme.typography.titleSmall)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -213,7 +222,7 @@ fun CreateScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Figuren & Stimmen", style = MaterialTheme.typography.titleSmall)
+                        Text("Figuren & Stimmen — in der Offline-Ausgabe noch nicht verwendet", style = MaterialTheme.typography.titleSmall)
                         OutlinedButton(onClick = { showCharDialog = true }) { Text("+ Figur") }
                     }
                     characters.forEach { c ->
@@ -238,6 +247,11 @@ fun CreateScreen(
                     OptionRow("Musik", music) { music = it }
                     OptionRow("Soundeffekte", sfx) { sfx = it }
                     OptionRow("Lippensynchronisation", lipsync) { lipsync = it }
+                    Text(
+                        "Die Offline-Ausgabe verwendet diese Optionen derzeit nicht.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 

@@ -4,19 +4,26 @@ Android-App, die aus einem Text-Prompt ein vollständiges Video erstellt:
 Szenenplanung, generative Videoclips, Dialoge mit Stimmen, Lippensynchronisation,
 Musik/Soundeffekte und automatischer Videoschnitt.
 
+Die Standarderzeugung ist jetzt eine kostenlose lokale Offline-Pipeline:
+ein Prompt wird in Szenen zerlegt und als animiertes, abspielbares MP4-Storyboard
+mit FFmpeg gerendert. Dieses Ergebnis enthält keine KI-generierten Filmaufnahmen,
+keine KI-Stimmen und keine externen Dienste.
+
 Die App ist **provider-agnostisch**: Sie spricht mit austauschbaren KI-Backends
 (derzeit ComfyUI-Server und ein generischer HTTP-Provider). Generierung läuft
 auf dem konfigurierten Server, die App zeigt pro Pipeline-Stufe klar, was lokal
 und was remote passiert.
 
-> **Ehrlicher Status:** Die App ist voll funktionsfähig als Client. Für echte
-> Videogenerierung brauchst du einen GPU-Server mit ComfyUI und den passenden
-> Modellen (siehe [docs/MODELLE.md](docs/MODELLE.md)). Ohne konfigurierten
-> Provider kannst du Projekte anlegen, aber keine Szenen generieren.
+> **Ehrlicher Status:** Die kostenlose Standard-Pipeline erzeugt abspielbare
+> animierte MP4-Storyboard-Videos vollständig offline. Diese Variante ist keine
+> KI-Videogenerierung mit Fotorealismus oder bewegten generierten Objekten.
+> Die bestehende Provider-Architektur bleibt für spätere Erweiterungen erhalten,
+> wird von neuen Projekten aber standardmäßig nicht verwendet.
 
 ## Features
 
-- Prompt → automatisches Storyboard (via LLM-Provider oder heuristischem Fallback)
+- Kostenloses Offline-Storyboard: Prompt → lokale Szenenkarten → MP4
+- Heuristische Szenenaufteilung ohne externe KI
 - Beliebige Videolänge bis **10 Minuten**, Verteilung auf Szenen
 - Formate: 16:9, 9:16, 1:1 — Stile: Realistisch, Cinematic, 3D, Anime, Cartoon, eigener Stil
 - Referenzbilder für Stil-Transfer (I2V)
@@ -24,7 +31,7 @@ und was remote passiert.
 - Optionale Lippensynchronisation, Musik und Soundeffekte
 - Automatischer Videoschnitt **lokal auf dem Gerät** (ffmpeg)
 - Video ansehen, teilen, löschen, Fortsetzen nach Fehler
-- Provider-Verwaltung: mehrere Server, pro Fähigkeit eigener Provider
+- Bestehende Provider-Verwaltung und alle Eingabeeinstellungen erhalten
 
 ## Architektur
 
@@ -54,14 +61,16 @@ Fehler setzt an der fehlgeschlagenen Stufe fort.
 ## Voraussetzungen
 
 - Android 8.0 (API 26) oder neuer
-- Internetverbindung zum konfigurierten KI-Server
-- Optional: eigener GPU-Server mit ComfyUI (siehe Server-Setup unten)
+- Für die lokale Offline-Erzeugung keine Internetverbindung
+- Optional bleibt die bisherige Provider-Verwaltung erhalten; sie ist nicht Teil
+  der kostenlosen Standardausführung
 
 ## Installation
 
 1. APK herunterladen: `app/build/outputs/apk/debug/app-debug.apk` oder Release-Build (siehe unten)
 2. Auf dem Gerät installieren ("Unbekannte Apps" erlauben)
-3. App öffnen → **Einstellungen** → Provider hinzufügen
+3. App öffnen → „Neues Video erstellen“; die lokale Offline-Erzeugung startet
+   ohne Anbieter oder API-Schlüssel
 
 ## Server einrichten (ComfyUI)
 
